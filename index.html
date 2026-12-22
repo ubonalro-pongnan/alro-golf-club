@@ -119,6 +119,9 @@ dialog .seg label{flex:1}
 #catList li{display:flex;align-items:center;gap:12px;padding:5px 0;border-bottom:1px solid var(--line)}
 #catList .name{flex:1;min-width:0;overflow-wrap:anywhere}
 #catList .n{color:var(--ink2);font-size:.9rem;white-space:nowrap}
+.hint{color:var(--ink2);font-size:.92rem;margin-bottom:12px}
+.hint a{color:var(--accent)}
+.ro #addTop,.ro #openBtn,.ro .act,.ro #manage1,.ro #sampleNote{display:none}
 #ask select{width:100%;margin-top:12px}
 .err{color:var(--bad);margin-bottom:12px}
 .actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:18px}
@@ -159,6 +162,7 @@ dialog .seg label{flex:1}
       <p class="status" id="status" role="status"></p>
     </div>
     <div class="row">
+      <button class="btn text" id="syncBtn">ซิงค์หลายเครื่อง</button>
       <button class="btn text" id="openBtn">เปิดไฟล์ JSON</button>
       <button class="btn text" id="saveBtn">บันทึกเป็นไฟล์ JSON</button>
       <button class="btn primary" id="addTop">+ เพิ่มรายการ</button>
@@ -248,6 +252,22 @@ dialog .seg label{flex:1}
   <ul id="catList"></ul>
   <div class="actions"><button class="btn primary" id="catClose">เสร็จแล้ว</button></div>
 </dialog>
+<dialog id="syncDlg" aria-labelledby="syncTitle">
+  <form id="syncForm" novalidate>
+    <h2 id="syncTitle">ซิงค์หลายเครื่องผ่าน GitHub</h2>
+    <p class="hint">เก็บข้อมูลไว้ใน repository ส่วนตัวของคุณ ทุกเครื่องที่ใส่ค่าเดียวกันจะเห็นรายการชุดเดียวกัน</p>
+    <label class="f"><span>Repository ที่เก็บข้อมูล</span><input id="sRepo" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="ชื่อผู้ใช้/income-expense-data"></label>
+    <label class="f"><span>Token</span><input id="sToken" type="password" autocomplete="off" placeholder="github_pat_…"></label>
+    <p class="hint"><a href="https://github.com/new" target="_blank" rel="noopener">สร้าง repository</a> แบบ Private แล้ว<a href="https://github.com/settings/personal-access-tokens/new?name=income-expense&amp;contents=write&amp;expires_in=366" target="_blank" rel="noopener">สร้าง token</a> ที่เข้าถึงได้เฉพาะ repository นั้น และให้สิทธิ์ Contents แบบ Read and write</p>
+    <p class="hint">Token จะถูกเก็บในเบราว์เซอร์เครื่องนี้ ใช้เฉพาะเครื่องของคุณเอง ถ้าเว้นว่างไว้จะดูได้อย่างเดียว และใช้ได้เฉพาะ repository แบบ Public</p>
+    <p class="err" id="syncErr" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" class="btn text danger" id="syncStop">หยุดซิงค์เครื่องนี้</button>
+      <button type="button" class="btn text" id="syncCancel">ยกเลิก</button>
+      <button type="submit" class="btn primary" id="syncGo">เริ่มซิงค์</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="ask" aria-labelledby="askTitle"><h2 id="askTitle"></h2><p id="askText"></p><div class="actions" id="askBtns"></div></dialog>
 <div id="tip" hidden></div>
 <div id="toast" role="status" hidden><span></span><button hidden></button></div>
@@ -331,7 +351,7 @@ function loadLocal(){
 function commit(){                       // เรียกทุกครั้งที่ข้อมูลเปลี่ยน
   data.updatedAt = new Date().toISOString();
   meta.dirty = true;
-  saveLocal(); render(); writeFile();
+  saveLocal(); render(); writeFile(); syncSoon();
 }
 
 /* ---------- ไฟล์ JSON ---------- */
@@ -381,7 +401,7 @@ async function resume(hd){               // กลับมาใช้ไฟล
   if (msg) { commit(); toast(msg); } else if (meta.dirty) writeFile();
 }
 async function saveAs(){
-  if (!canLink) return download();
+  if (!canLink || sync) return download();
   let hd;
   try { hd = await showSaveFilePicker({suggestedName: meta.fileName || 'รับจ่าย.json', types:FILE_TYPES}); }
   catch (e) { if (e.name !== 'AbortError') download(); return; }
@@ -397,7 +417,7 @@ function download(){
   meta.dirty = false; saveLocal(); showStatus();
 }
 async function openFile(){
-  if (!canLink) return $('picker').click();
+  if (!canLink || sync) return $('picker').click();
   let hd;
   try { [hd] = await showOpenFilePicker({types:FILE_TYPES}); }
   catch (e) { if (e.name !== 'AbortError') $('picker').click(); return; }
@@ -410,7 +430,7 @@ async function loadFrom(file, hd){
   const mine = data.transactions.filter(t => !t.sample);
   let how = 'replace';
   if (mine.length && (!linked || writeErr)) {
-    how = await ask('มีรายการอยู่ในหน้านี้แล้ว', `ไฟล์มี ${next.transactions.length} รายการ และหน้านี้มี ${mine.length} รายการ ต้องการทำอย่างไร`,
+    how = await ask('มีรายการอยู่ในหน้านี้แล้ว', `ไฟล์มี ${next.transactions.length} รายการ และหน้านี้มี ${mine.length} รายการ ต้องการทำอย่างไร` + (sync ? ' สิ่งที่เลือกจะมีผลกับทุกเครื่องที่ซิงค์' : ''),
       [['ยกเลิก',''],['ใช้เฉพาะในไฟล์','replace'],['รวมเข้าด้วยกัน','merge',true]]);
     if (!how) return;
   }
@@ -421,17 +441,145 @@ async function loadFrom(file, hd){
   data = how === 'merge' ? merge(next, {...data, transactions:mine}) : next;
   meta.synced = next.updatedAt; meta.dirty = false;
   jumpToLatest();
-  if (how === 'merge') commit(); else { saveLocal(); render(); }
+  if (how === 'merge' || sync) commit(); else { saveLocal(); render(); }
   toast(`เปิด ${file.name} แล้ว ${data.transactions.length} รายการ`);
 }
 function showStatus(){
   const s = $('status'); s.className = 'status';
+  document.body.classList.toggle('ro', !!sync && !sync.token);
+  $('syncBtn').textContent = sync ? 'ตั้งค่าซิงค์' : 'ซิงค์หลายเครื่อง';
+  if (sync) {
+    $('saveBtn').textContent = 'ดาวน์โหลดสำรอง';
+    if (syncErr) s.className += ' bad';
+    s.textContent = syncErr || (!syncAt || pending() ? 'กำลังซิงค์กับ GitHub…' : `${sync.token ? 'ซิงค์กับ GitHub แล้ว' : 'ดูอย่างเดียว อัปเดตล่าสุด'} ${pad(syncAt.getHours())}:${pad(syncAt.getMinutes())} น.`);
+    return;
+  }
   if (storeErr && !linked) { s.className += ' bad'; s.textContent = 'เบราว์เซอร์นี้เก็บข้อมูลไม่ได้ โปรดบันทึกเป็นไฟล์ JSON ก่อนปิดหน้า'; }
   else if (linked && writeErr) { s.className += ' bad'; s.textContent = `บันทึกลง ${meta.fileName} ไม่สำเร็จ ข้อมูลยังอยู่ในเบราว์เซอร์`; }
   else if (linked) s.textContent = meta.dirty ? `กำลังบันทึกลง ${meta.fileName}…` : `บันทึกลง ${meta.fileName} แล้ว`;
   else if (!canLink && !meta.dirty && meta.fileName) s.textContent = `ตรงกับไฟล์ ${meta.fileName} ล่าสุด`;
   else s.textContent = data.transactions.length ? 'เก็บในเบราว์เซอร์นี้เท่านั้น ยังไม่ได้บันทึกลงไฟล์ JSON' : 'ยังไม่ได้เชื่อมกับไฟล์ JSON';
   $('saveBtn').textContent = linked ? 'บันทึกเป็นไฟล์อื่น' : 'บันทึกเป็นไฟล์ JSON';
+}
+
+/* ---------- ซิงค์ผ่าน GitHub ---------- */
+const SKEY = KEY + '-sync', API = 'https://api.github.com/repos/', REMOTE = 'data.json';
+let sync = null;                         // {repo, token, base, sha}  base = ข้อมูลที่ตรงกับ GitHub ครั้งล่าสุด
+let syncErr = '', syncAt = null, syncBusy = false, syncAgain = false, syncT, pushedAt = 0, oldShas = new Set();
+class SyncError extends Error {}
+const canon = d => JSON.stringify([d.categories.expense, d.categories.income, d.transactions]);
+const pending = () => !!sync && !!sync.token && (!sync.base || canon(data) !== canon(sync.base));
+function saveSync(){ try { sync ? localStorage.setItem(SKEY, JSON.stringify(sync)) : localStorage.removeItem(SKEY); } catch { storeErr = true; } }
+function loadSync(){ try { sync = JSON.parse(localStorage.getItem(SKEY)); } catch { sync = null; } }
+function toB64(text){ const b = new TextEncoder().encode(text); let s = ''; for (let i=0;i<b.length;i+=8192) s += String.fromCharCode(...b.subarray(i,i+8192)); return btoa(s); }
+const fromB64 = b => new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g,'')), c => c.charCodeAt(0)));
+async function gh(cfg, path, opt = {}){
+  const headers = {Accept: path.startsWith('/contents/') && !opt.method ? 'application/vnd.github.object+json' : 'application/vnd.github+json'};
+  if (cfg.token) headers.Authorization = 'Bearer ' + cfg.token;
+  let r;
+  try { r = await fetch(API + cfg.repo + path, {...opt, headers, cache:'no-store'}); }
+  catch { throw new SyncError('ออฟไลน์อยู่ ข้อมูลเก็บในเครื่องนี้ก่อน และจะซิงค์เมื่อต่ออินเทอร์เน็ตได้'); }
+  if (r.status === 401) throw new SyncError('Token ไม่ถูกต้องหรือหมดอายุ ใส่ token ใหม่ในตั้งค่าซิงค์');
+  if (r.status === 429 || (r.status === 403 && r.headers.get('x-ratelimit-remaining') === '0')) throw new SyncError('เรียก GitHub ถี่เกินไป แอปจะลองใหม่เอง');
+  if (r.status === 403) throw new SyncError('Token ไม่มีสิทธิ์พอ ต้องให้สิทธิ์ Contents แบบ Read and write');
+  if (r.status >= 500) throw new SyncError('GitHub ขัดข้องชั่วคราว แอปจะลองใหม่เอง');
+  return r;
+}
+async function pull(cfg){                // คืน {sha, data} หรือ null ถ้ายังไม่มีไฟล์
+  const r = await gh(cfg, '/contents/' + REMOTE);
+  if (r.status === 404) return null;
+  if (!r.ok) throw new SyncError(`อ่านข้อมูลจาก GitHub ไม่ได้ (${r.status})`);
+  const o = await r.json();
+  let b = o.content;
+  if (!b && o.size) { const x = await gh(cfg, '/git/blobs/' + o.sha); if (!x.ok) throw new SyncError(`อ่านข้อมูลจาก GitHub ไม่ได้ (${x.status})`); b = (await x.json()).content; }
+  try { return {sha:o.sha, data:parse(fromB64(b || ''))}; }
+  catch (e) { throw new SyncError(`${REMOTE} บน GitHub อ่านไม่ได้: ${e.message}`); }
+}
+// รวมแบบสามทาง: เทียบกับ base เพื่อรู้ว่าแต่ละเครื่องเพิ่ม แก้ หรือลบอะไร
+function merge3(base, mine, theirs){
+  const J = JSON.stringify, M = d => new Map(d.transactions.map(t => [t.id,t])), B = M(base), L = M(mine), R = M(theirs), out = blank();
+  for (const id of new Set([...R.keys(), ...L.keys()])) {
+    const b = B.get(id), l = L.get(id), r = R.get(id);
+    const t = J(l) === J(b) ? r : J(r) === J(b) ? l : (l || r);
+    if (t) out.transactions.push(t);
+  }
+  for (const k of ['expense','income']) {
+    const b = base.categories[k], l = mine.categories[k], r = theirs.categories[k];
+    out.categories[k] = [...new Set([...r,...l])].filter(c => b.includes(c) ? l.includes(c) && r.includes(c) : true);
+  }
+  return parse(JSON.stringify(out));
+}
+const sleep = ms => new Promise(r => setTimeout(r,ms));
+function syncSoon(){ if (sync && sync.token) { clearTimeout(syncT); syncT = setTimeout(syncNow, 400); } }
+async function syncNow(){
+  if (!sync) return;
+  if (syncBusy) { syncAgain = true; return; }
+  syncBusy = true;
+  const cfg = sync;
+  try {
+    for (let tries = 0; tries < 6; tries++) {
+      const got = await pull(cfg);
+      if (sync !== cfg) return;
+      // GitHub อาจตอบของเก่ากลับมาหลังเพิ่งบันทึก อย่านำมาทับ
+      if (Date.now() - pushedAt < 60000 && (got ? oldShas.has(got.sha) : cfg.sha)) { await sleep(1500); if (sync !== cfg) return; continue; }
+      const remote = got ? got.data : blank();
+      const next = !cfg.token ? remote : got ? merge3(cfg.base || blank(), data, remote) : data;
+      if (canon(next) !== canon(data)) { data = next; saveLocal(); render(); if ($('catDlg').open) renderCatList(); }
+      if (!cfg.token || (got && canon(data) === canon(remote))) {
+        cfg.base = structuredClone(remote); cfg.sha = got ? got.sha : null; saveSync(); break;
+      }
+      const snap = structuredClone(data); snap.updatedAt = new Date().toISOString();
+      const r = await gh(cfg, '/contents/' + REMOTE, {method:'PUT', body:JSON.stringify({message:'อัปเดตบัญชีรับ-จ่าย', content:toB64(JSON.stringify(snap,null,1)), ...(got ? {sha:got.sha} : {})})});
+      if (sync !== cfg) return;
+      if (r.status === 409 || r.status === 422) { await sleep(400 + Math.random()*1200); if (sync !== cfg) return; continue; }   // เครื่องอื่นบันทึกตัดหน้า ดึงใหม่แล้วรวม
+      if (!r.ok) throw new SyncError(r.status === 404 ? 'ไม่พบ repository หรือ token ไม่มีสิทธิ์เขียน' : `บันทึกขึ้น GitHub ไม่ได้ (${r.status})`);
+      if (got) oldShas.add(got.sha);
+      cfg.sha = (await r.json()).content.sha; oldShas.delete(cfg.sha);
+      cfg.base = snap; pushedAt = Date.now(); saveSync();
+      if (!pending()) break;
+    }
+    syncErr = ''; syncAt = new Date();
+    if (pending()) syncAgain = true;
+  } catch (e) { syncErr = e instanceof SyncError ? e.message : 'ซิงค์ไม่สำเร็จ แอปจะลองใหม่เอง'; if (!(e instanceof SyncError)) console.error(e); }
+  finally {
+    syncBusy = false; showStatus();
+    if (syncAgain) { syncAgain = false; clearTimeout(syncT); syncT = setTimeout(syncNow, 1500); }
+  }
+}
+function openSync(){
+  $('sRepo').value = sync ? sync.repo : ''; $('sToken').value = sync ? sync.token : '';
+  $('syncErr').hidden = true; $('syncStop').hidden = !sync; $('syncGo').textContent = sync ? 'บันทึก' : 'เริ่มซิงค์';
+  $('syncDlg').showModal();
+}
+async function startSync(){
+  const bad = m => { $('syncErr').textContent = m; $('syncErr').hidden = false; };
+  const repo = $('sRepo').value.trim().replace(/^https?:\/\/github\.com\//i,'').replace(/(\.git)?\/*$/,''), token = $('sToken').value.trim();
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return bad('ใส่ repository ในรูปแบบ ชื่อผู้ใช้/ชื่อ repository');
+  if (/[^\x21-\x7e]/.test(token)) return bad('Token มีอักขระที่ไม่ถูกต้อง คัดลอกมาวางใหม่');
+  const cfg = {repo, token, base:null, sha:null};
+  $('syncErr').hidden = true; $('syncGo').disabled = true;
+  try {
+    const r = await gh(cfg, '');
+    if (!r.ok) return bad(token ? 'ไม่พบ repository นี้ หรือ token ไม่ได้รับสิทธิ์เข้าถึง' : 'ไม่พบ repository นี้ ถ้าเป็นแบบ Private ต้องใส่ token');
+    const info = await r.json(), got = await pull(cfg), mine = data.transactions.filter(t => !t.sample);
+    const same = sync && sync.repo.toLowerCase() === repo.toLowerCase() && sync.token && token;
+    if (token && !info.private && !same && !await ask('repository นี้เป็นแบบ Public', 'ใครก็เปิดดูชื่อและจำนวนเงินทั้งหมดได้ แนะนำให้เปลี่ยนเป็น Private ก่อน', [['ใช้แบบ Public ต่อ','ok'],['ยกเลิก','',true]])) return;
+    if (!token && mine.length && !(sync && !sync.token) && !await ask('รายการในเครื่องนี้จะถูกแทนที่', `มี ${mine.length} รายการในเครื่องนี้ โหมดดูอย่างเดียวจะแสดงเฉพาะข้อมูลจาก GitHub ถ้าต้องการเก็บไว้ ให้บันทึกเป็นไฟล์ JSON ก่อน`, [['ยกเลิก','',true],['แทนที่','ok']])) return;
+    await queue; linked = false; handle = null; $('reconnect').hidden = true;
+    try { await idb('readwrite', s => s.delete('file')); } catch {}
+    if (same) { cfg.base = sync.base; cfg.sha = sync.sha; }
+    else if (token && got && !mine.length) data = got.data;              // เครื่องใหม่ที่ยังว่าง ใช้ข้อมูลจาก GitHub ทั้งหมด
+    else data.transactions = mine;
+    sync = cfg; syncErr = ''; syncAt = null; pushedAt = 0; oldShas = new Set();
+    saveLocal(); saveSync(); render(); $('syncDlg').close();
+    await syncNow(); jumpToLatest(); render();
+    if (!syncErr) toast(`ซิงค์แล้ว ${data.transactions.length} รายการ`);
+  } catch (e) { bad(e instanceof SyncError ? e.message : 'เริ่มซิงค์ไม่สำเร็จ ลองอีกครั้ง'); }
+  finally { $('syncGo').disabled = false; }
+}
+async function stopSync(){
+  if (!await ask('หยุดซิงค์เครื่องนี้', (pending() ? 'มีการแก้ไขที่ยังไม่ได้ส่งขึ้น GitHub ' : '') + 'รายการจะยังอยู่ในเครื่องนี้และบน GitHub แต่จะไม่อัปเดตถึงกันอีก', [['ยกเลิก',''],['หยุดซิงค์','ok',true]])) return;
+  sync = null; syncErr = ''; clearTimeout(syncT); meta.fileName = null; saveSync(); saveLocal(); render(); $('syncDlg').close();
 }
 
 /* ---------- ช่วงเวลา ---------- */
@@ -548,7 +696,7 @@ function renderList(rows){
   const box = $('list');
   if (!found.length) {
     if (!data.transactions.length) box.replaceChildren(h('div',{className:'empty'}, h('p',{},'ยังไม่มีรายการ เริ่มจากเพิ่มรายการแรก หรือเปิดไฟล์ JSON ที่เคยบันทึกไว้'),
-      h('div',{className:'row'}, h('button',{className:'btn primary',onclick:() => openForm()},'เพิ่มรายการแรก'), h('button',{className:'btn',onclick:addSample},'ลองดูข้อมูลตัวอย่าง'))));
+      sync && !sync.token ? null : h('div',{className:'row'}, h('button',{className:'btn primary',onclick:() => openForm()},'เพิ่มรายการแรก'), sync ? null : h('button',{className:'btn',onclick:addSample},'ลองดูข้อมูลตัวอย่าง'))));
     else box.replaceChildren(h('p',{className:'empty'}, rows.length ? 'ไม่พบรายการที่ตรงกับตัวกรอง' : 'ไม่มีรายการในช่วงนี้'));
     return;
   }
@@ -689,6 +837,11 @@ $('manage1').onclick = () => openCats(view.cat); $('manage2').onclick = () => op
 $('catClose').onclick = () => $('catDlg').close();
 document.querySelectorAll('input[name=mType]').forEach(r => r.onchange = renderCatList);
 document.querySelectorAll('dialog').forEach(d => d.addEventListener('close', () => { if (d.contains($('toast'))) ([...document.querySelectorAll('dialog[open]')].pop() || document.body).append($('toast')); }));
+$('syncBtn').onclick = openSync; $('syncCancel').onclick = () => $('syncDlg').close(); $('syncStop').onclick = stopSync;
+$('syncForm').addEventListener('submit', e => { e.preventDefault(); startSync(); });
+addEventListener('online', syncNow);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && (!syncAt || Date.now()-syncAt > 5000)) syncNow(); });
+setInterval(() => { if (sync && !document.hidden && (sync.token || !syncAt || Date.now()-syncAt > 300000)) syncNow(); }, 30000);
 $('openBtn').onclick = openFile; $('saveBtn').onclick = saveAs;
 $('picker').onchange = async e => { const f = e.target.files[0]; if (f) await loadFrom(f,null); e.target.value = ''; };
 $('prev').onclick = () => shift(-1); $('next').onclick = () => shift(1);
@@ -702,13 +855,14 @@ $('sampleNote').querySelector('button').onclick = () => { data.transactions = da
 let rw = 0;
 new ResizeObserver(() => { const w = $('trend').clientWidth; if (w !== rw) { rw = w; renderTrend(); } }).observe($('trend'));
 addEventListener('scroll', () => $('tip').hidden = true, {passive:true});
-addEventListener('storage', e => { if (e.key === KEY) { loadLocal(); render(); } });   // เปิดหลายแท็บพร้อมกัน
+addEventListener('storage', e => { if (e.key === KEY || e.key === SKEY) { loadLocal(); loadSync(); render(); } });   // เปิดหลายแท็บพร้อมกัน
 
 /* ---------- เริ่มทำงาน ---------- */
 (async () => {
   document.querySelector('input[name=mode][value=month]').checked = true;
   document.querySelector('input[name=catType][value=expense]').checked = true;
-  loadLocal(); render();
+  loadLocal(); loadSync(); render();
+  if (sync) return syncNow();
   if (!canLink) return;
   let hd; try { hd = await idb('readonly', s => s.get('file')); } catch {}
   if (!hd) return;
